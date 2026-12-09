@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Streaming</title>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#12102a"><link rel="apple-touch-icon" href="icon-192.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Streaming">
+<style>
+:root{--bg:#12102a;--pn:#1c1a3d;--ln:#2e2b5c;--tx:#f2eedf;--mu:#a9a6c9;--ac:#47e3c4;--a2:#ff8fa3;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 "Trebuchet MS",system-ui,sans-serif}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--bg);border-bottom:1px solid var(--ln)}
+.logo{font:700 22px Georgia,serif;color:var(--tx);text-decoration:none}nav{display:flex;gap:4px;flex:1}
+nav a{color:var(--mu);text-decoration:none;padding:6px 12px;border-radius:20px}nav a:hover{background:var(--ac);color:var(--bg)}
+main{max-width:1000px;margin:0 auto;padding:16px}h2{font-family:Georgia,serif}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:16px}
+.card{color:inherit;text-decoration:none}.poster{aspect-ratio:2/3;border-radius:12px;position:relative;overflow:hidden;display:flex;align-items:flex-end;padding:8px}
+.poster b{position:absolute;right:6px;top:-14px;font:110px Georgia,serif;opacity:.28}.poster span{position:relative;font-size:12px;background:rgba(10,8,30,.7);padding:2px 8px;border-radius:10px}
+.card h3{font-size:15px;margin:8px 0 0}.m,small{color:var(--mu)}
+.btn,.chip{border:0;border-radius:24px;padding:10px 20px;font:inherit;cursor:pointer;background:var(--ac);color:#0c0b20;font-weight:700}
+.chip{background:var(--pn);color:var(--tx);border:1px solid var(--ln);padding:6px 14px;font-weight:400}
+input[type=text],input[type=password],input[type=search]{padding:11px 14px;border-radius:12px;border:1px solid var(--ln);background:var(--pn);color:var(--tx);font:inherit;width:100%}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.er{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.ep{flex:1;display:flex;gap:12px;padding:12px;background:var(--pn);border:1px solid var(--ln);border-radius:12px;color:inherit;text-decoration:none}.ep em{font-style:normal;color:var(--ac);font-weight:700}
+.vid{width:100%;aspect-ratio:16/9;border:0;border-radius:14px;background:#000}.err{color:var(--a2)}.empty{color:var(--mu);padding:20px;border:1px dashed var(--ln);border-radius:12px}
+</style></head><body>
+<header><a class="logo" href="#home">Streaming</a><nav><a href="#home">Home</a><a href="#browse">Browse</a><a href="#watchlist">Watchlist</a></nav><div id="who"></div></header>
+<main id="app"></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+// ====== FILL THESE IN (see README) ======
+const CFG={url:"https://qbelbnkussnwsszoipix.supabase.co",key:"sb_publishable_szR92cOKO_mVEdz40wLXRg_ddKdKq3j"};
+const MAX_BYTES=5*1024**3; // 5 GB upload limit (a single upload to R2/S3 cannot go above this)
+// ========================================
+const SB=supabase.createClient(CFG.url,CFG.key),$=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let me=null,admin=false,uname="",am="in",titles=[],eps={},wl=new Set();
+const mail=u=>u.toLowerCase()+"@users.tsukimi.app";
+const grad=n=>{const h=[...n].reduce((a,c)=>a+c.charCodeAt(0),0)%360;return`linear-gradient(160deg,hsl(${h} 55% 30%),hsl(${(h+50)%360} 70% 60%))`};
+const card=t=>`<a class="card" href="#t-${t.id}"><div class="poster" style="background:${grad(t.name)}"><b>${esc(t.name[0]||"?")}</b><span>${esc(t.genre||"")}</span></div><h3>${esc(t.name)}</h3><small>${(eps[t.id]||[]).length} episodes</small></a>`;
+const grid=l=>l.length?`<div class="grid">${l.map(card).join("")}</div>`:'<p class="empty">Nothing here yet.</p>';
+
+async function load(){
+  const [t,e,w]=await Promise.all([SB.from("titles").select("*").order("created_at",{ascending:false}),SB.from("episodes").select("*").order("num"),SB.from("watchlist").select("title_id")]);
+  titles=t.data||[];eps={};(e.data||[]).forEach(x=>(eps[x.title_id]??=[]).push(x));wl=new Set((w.data||[]).map(x=>x.title_id));
+}
+async function login(user){
+  me=user;const{data}=await SB.from("profiles").select("username,is_admin").eq("id",user.id).single();
+  admin=!!data?.is_admin;uname=data?.username||"";await load();
+}
+function authV(){const up=am==="up";return`<div style="max-width:360px;margin:40px auto"><h2>${up?"Create account":"Log in"}</h2><p><input type="text" id="u" placeholder="User ID" autocomplete="username" maxlength="20"></p><p><input type="password" id="p" placeholder="Password" autocomplete="${up?"new-password":"current-password"}"></p><p id="er" class="err" role="alert"></p><div class="btns"><button class="btn" id="go">${up?"Create account":"Log in"}</button><button class="chip" id="sw">${up?"I have an account":"New account"}</button></div></div>`}
+function bindAuth(){
+  $("#sw").onclick=()=>{am=am==="up"?"in":"up";route()};
+  $("#go").onclick=async()=>{const u=$("#u").value.trim(),p=$("#p").value,er=$("#er");
+    if(!/^\w{3,20}$/.test(u))return er.textContent="User ID: 3-20 letters, numbers or underscore.";
+    if(p.length<6)return er.textContent="Password: at least 6 characters.";
+    const r=am==="up"?await SB.auth.signUp({email:mail(u),password:p,options:{data:{username:u}}}):await SB.auth.signInWithPassword({email:mail(u),password:p});
+    if(r.error)return er.textContent=r.error.message;
+    if(!r.data.session)return er.textContent="Turn off 'Confirm email' in Supabase Auth settings.";
+    await login(r.data.user);location.hash="home";route()};
+}
+const vfn=async b=>{const{data,error}=await SB.functions.invoke("video",{body:b});if(error||data?.error)throw error||new Error(data.error);return data};
+async function upload(ep,file){
+  if(!/^video\/(mp4|webm)$/.test(file.type))throw new Error("Use an MP4 or WebM file.");
+  if(file.size>MAX_BYTES)throw new Error("This file is larger than 5 GB. Compress it or split it into parts.");
+  const t=await vfn({action:"upload",contentType:file.type});
+  await new Promise((ok,bad)=>{const x=new XMLHttpRequest();x.open("PUT",t.url);x.setRequestHeader("Content-Type",file.type);
+    x.upload.onprogress=e=>{if(e.lengthComputable)$("#pg").textContent="Uploading "+Math.round(e.loaded/e.total*100)+"%"};
+    x.onload=()=>x.status<300?ok():bad(new Error("Storage rejected the upload ("+x.status+"). Check the bucket CORS."));
+    x.onerror=()=>bad(new Error("Network or CORS error."));x.send(file)});
+  const old=ep.video_key,r=await SB.from("episodes").update({video_key:t.key}).eq("id",ep.id);if(r.error)throw r.error;
+  if(old)vfn({action:"remove",key:old}).catch(()=>{});
+}
+function titleV(t){const l=eps[t.id]||[];return`<h1>${esc(t.name)}</h1><p class="m">${esc(t.genre||"")}</p><p>${esc(t.description||"")}</p><div class="btns"><button class="btn" id="wb">${wl.has(t.id)?"Remove from watchlist":"Add to watchlist"}</button></div><h2>Episodes</h2>`
+ +l.map(e=>`<div class="er"><a class="ep" href="#w-${t.id}-${e.num}"><em>E${e.num}</em><span>${esc(e.name)}</span></a>${admin?`<label class="chip" style="cursor:pointer">${e.video_key?"Replace video":"Upload video"}<input type="file" accept="video/mp4,video/webm" data-up="${esc(e.id)}" hidden></label><button class="chip" data-del="${esc(e.id)}">Delete</button>`:""}</div>`).join("")
+ +(admin?`<div class="btns"><input type="text" id="en" placeholder="New episode title" maxlength="80"><button class="btn" id="ea">Add episode</button></div><p class="m">Video: MP4 or WebM, up to 5 GB.</p><div class="btns"><button class="chip" id="dt">Delete this title</button></div>`:"")+'<p id="pg" class="m" role="status"></p>'}
+function bindTitle(t){
+  const l=eps[t.id]||[],pg=$("#pg");
+  $("#wb").onclick=async()=>{wl.has(t.id)?await SB.from("watchlist").delete().eq("title_id",t.id):await SB.from("watchlist").insert({title_id:t.id});await load();route()};
+  if(!admin)return;
+  $("#ea").onclick=async()=>{const n=$("#en").value.trim();if(!n)return;const num=Math.max(0,...l.map(x=>x.num))+1;
+    const r=await SB.from("episodes").insert({title_id:t.id,num,name:n});if(r.error)return pg.textContent=r.error.message;await load();route()};
+  $("#dt").onclick=async()=>{if(!confirm("Delete this whole title and all its episodes?"))return;for(const e of l)if(e.video_key)await vfn({action:"remove",key:e.video_key}).catch(()=>{});const r=await SB.from("titles").delete().eq("id",t.id);if(r.error)return pg.textContent=r.error.message;await load();location.hash="home";route()};
+  document.querySelectorAll("[data-del]").forEach(b=>b.onclick=async()=>{if(!confirm("Delete this episode?"))return;const ep=l.find(x=>x.id===b.dataset.del);if(ep?.video_key)await vfn({action:"remove",key:ep.video_key}).catch(()=>{});await SB.from("episodes").delete().eq("id",b.dataset.del);await load();route()});
+  document.querySelectorAll("[data-up]").forEach(i=>i.onchange=async()=>{const f=i.files[0],ep=l.find(x=>x.id===i.dataset.up);if(!f||!ep)return;
+    try{pg.textContent="Starting upload...";await upload(ep,f);await load();route()}catch(e){pg.className="err";pg.textContent="Upload failed: "+(e.message||e)}});
+}
+function watchV(t,n){const e=(eps[t.id]||[]).find(x=>x.num===n);if(!e)return'<p class="empty">Episode not found.</p>';
+  const ok=!!e.video_key;
+  return`<a class="m" href="#t-${t.id}">&larr; ${esc(t.name)}</a><h2>E${e.num}: ${esc(e.name)}</h2>`+(ok?'<video id="vd" class="vid" controls playsinline></video>':'<p class="empty">No video uploaded for this episode yet.</p>')
+   +`<div class="btns">${eps[t.id].some(x=>x.num===n-1)?`<a class="chip" href="#w-${t.id}-${n-1}">Previous</a>`:""}${eps[t.id].some(x=>x.num===n+1)?`<a class="btn" href="#w-${t.id}-${n+1}">Next</a>`:""}</div>`}
+async function route(){
+  const h=location.hash.slice(1)||"home",app=$("#app");let m;
+  $("#who").innerHTML=me?`<span class="m">${esc(uname)}</span> <button class="chip" id="lo">Log out</button>`:"";
+  document.querySelectorAll("nav a").forEach(a=>a.style.display=me?"":"none");
+  if(me)$("#lo").onclick=async()=>{await SB.auth.signOut();me=null;admin=false;route()};
+  if(!me){app.innerHTML=authV();bindAuth();return}
+  if(h==="home"){app.innerHTML="<h2>Latest titles</h2>"+grid(titles)+(admin?`<h2>Add new title</h2><div class="btns"><input type="text" id="tn" placeholder="Title name" maxlength="60"><input type="text" id="tg" placeholder="Genre" maxlength="30"><input type="text" id="td" placeholder="Short description" maxlength="300"><button class="btn" id="tb">Add title</button></div><p id="te" class="err"></p>`:"");
+    if(admin)$("#tb").onclick=async()=>{const name=$("#tn").value.trim();if(!name)return;const r=await SB.from("titles").insert({name,genre:$("#tg").value.trim(),description:$("#td").value.trim()});if(r.error)return $("#te").textContent=r.error.message;await load();route()}}
+  else if(h==="browse"){app.innerHTML='<h2>Browse</h2><input type="search" id="q" placeholder="Search titles"><div id="gr" style="margin-top:14px"></div>';const d=()=>{$("#gr").innerHTML=grid(titles.filter(t=>t.name.toLowerCase().includes($("#q").value.toLowerCase())))};$("#q").oninput=d;d()}
+  else if(h==="watchlist")app.innerHTML="<h2>Watchlist</h2>"+grid(titles.filter(t=>wl.has(t.id)));
+  else if(m=h.match(/^t-([0-9a-f-]{36})$/)){const t=titles.find(x=>x.id===m[1]);if(!t)return app.innerHTML='<p class="empty">Title not found.</p>';app.innerHTML=titleV(t);bindTitle(t)}
+  else if(m=h.match(/^w-([0-9a-f-]{36})-(\d+)$/)){const t=titles.find(x=>x.id===m[1]);if(!t)return app.innerHTML='<p class="empty">Title not found.</p>';app.innerHTML=watchV(t,+m[2]);
+    const ek=(eps[t.id]||[]).find(x=>x.num===+m[2])?.video_key;
+    if(ek)vfn({action:"play",key:ek}).then(d=>{const v=$("#vd");if(v)v.src=d.url}).catch(()=>{const v=$("#vd");if(v)v.insertAdjacentHTML("afterend",'<p class="err">Could not load the video.</p>')});
+    SB.from("progress").upsert({title_id:t.id,episode_num:+m[2]},{onConflict:"user_id,title_id"})}
+  else app.innerHTML='<p class="empty">Page not found.</p>';
+}
+if("serviceWorker" in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
+addEventListener("hashchange",route);
+(async()=>{const{data:{session}}=await SB.auth.getSession();if(session)await login(session.user);route()})();
+</script></body></html>
